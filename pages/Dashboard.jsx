@@ -1,0 +1,461 @@
+import { useEffect, useState } from "react";
+import { io } from "socket.io-client";
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
+import { Home, LogOut, Trash2, CheckCircle2, Circle, Copy } from "lucide-react";
+import API from "../api/axios";
+import { useAuth } from "../context/AuthContext";
+
+const COLORS = ["#2563eb", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899"];
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
+
+export default function Dashboard() {
+  const { user, logout } = useAuth();
+  const [flat, setFlat] = useState(null);
+  const [dashboard, setDashboard] = useState({
+    expenses: [],
+    settlements: [],
+    categoryStats: [],
+    totalMonthlySpend: 0,
+  });
+  const [trackerData, setTrackerData] = useState({
+    tracker: { cookAttendance: [], groceryItems: [] },
+    cookSummary: {
+      netCookPayable: 0,
+      perMemberCookShare: 0,
+      absentDays: 0,
+      presentDays: 0,
+    },
+  });
+
+  // Forms
+  const [expForm, setExpForm] = useState({
+    title: "",
+    amount: "",
+    category: "Groceries",
+  });
+  const [groceryInput, setGroceryInput] = useState({ item: "", quantity: "" });
+  const [selectedDate, setSelectedDate] = useState(
+    () => new Date().toISOString().split("T")[0],
+  );
+  const [copied, setCopied] = useState(false);
+
+  const fetchAllData = async () => {
+    try {
+      const [flatRes, expRes, trackRes] = await Promise.all([
+        API.get("/flats/my-flat"),
+        API.get("/expenses/dashboard"),
+        API.get("/tracker"),
+      ]);
+      setFlat(flatRes.data);
+      setDashboard(expRes.data);
+      setTrackerData(trackRes.data);
+    } catch (err) {
+      console.error("Dashboard load error:", err);
+    }
+  };
+
+  useEffect(() => {
+    fetchAllData();
+
+    const socket = io(SOCKET_URL);
+    if (user?.flatId) {
+      socket.emit("joinFlatRoom", user.flatId);
+    }
+
+    socket.on("expenseUpdated", fetchAllData);
+    socket.on("trackerUpdated", fetchAllData);
+
+    return () => socket.disconnect();
+  }, [user?.flatId]);
+
+  // Handlers
+  const handleAddExpense = async (e) => {
+    e.preventDefault();
+    if (!expForm.title || !expForm.amount) return;
+    await API.post("/expenses", expForm);
+    setExpForm({ title: "", amount: "", category: "Groceries" });
+    fetchAllData();
+  };
+
+  const handleSettle = async (toUserId, amount) => {
+    await API.post("/expenses/settle", { toUserId, amount });
+    fetchAllData();
+  };
+
+  const handleDeleteExpense = async (id) => {
+    await API.delete(`/expenses/${id}`);
+    fetchAllData();
+  };
+
+  const handleMarkCook = async (status) => {
+    await API.post("/tracker/attendance", { date: selectedDate, status });
+    fetchAllData();
+  };
+
+  const handleAddGrocery = async (e) => {
+    e.preventDefault();
+    if (!groceryInput.item) return;
+    await API.post("/tracker/grocery", groceryInput);
+    setGroceryInput({ item: "", quantity: "" });
+    fetchAllData();
+  };
+
+  const handleToggleGrocery = async (itemId) => {
+    await API.put(`/tracker/grocery/${itemId}`);
+    fetchAllData();
+  };
+
+  const handleDeleteGrocery = async (itemId) => {
+    await API.delete(`/tracker/grocery/${itemId}`);
+    fetchAllData();
+  };
+
+  const copyInviteCode = () => {
+    if (flat?.inviteCode) {
+      navigator.clipboard.writeText(flat.inviteCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  return (
+    <div>
+      {/* Top Navbar */}
+      <nav className="navbar">
+        <div className="nav-brand">
+          <Home size={22} color="#38bdf8" />
+          <div>
+            <strong>{flat?.flatName || "RoomSync"}</strong>
+            <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+              {flat?.members?.map((m) => m.name).join(" • ")}
+            </div>
+          </div>
+          {flat?.inviteCode && (
+            <button
+              onClick={copyInviteCode}
+              className="nav-badge"
+              style={{ cursor: "pointer" }}
+            >
+              Code: {flat.inviteCode}{" "}
+              <Copy size={12} style={{ marginLeft: 4 }} />
+              {copied ? " Copied!" : ""}
+            </button>
+          )}
+        </div>
+
+        <div className="nav-actions">
+          <span style={{ fontSize: "14px" }}>Hi, {user?.name}</span>
+          <button onClick={logout} className="btn-logout">
+            <LogOut size={15} /> Logout
+          </button>
+        </div>
+      </nav>
+
+      <div className="container">
+        {/* KPI Strip */}
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">Total Monthly Spend</div>
+            <div className="kpi-value">
+              ₹{dashboard.totalMonthlySpend.toLocaleString()}
+            </div>
+          </div>
+          <div className="kpi-card green">
+            <div className="kpi-label">Pending Settlements</div>
+            <div className="kpi-value">
+              {dashboard.settlements.length} Transactions
+            </div>
+          </div>
+          <div className="kpi-card amber">
+            <div className="kpi-label">Cook Net Payable</div>
+            <div className="kpi-value">
+              ₹{trackerData.cookSummary.netCookPayable}
+            </div>
+          </div>
+          <div className="kpi-card purple">
+            <div className="kpi-label">Per Person Cook Share</div>
+            <div className="kpi-value">
+              ₹{trackerData.cookSummary.perMemberCookShare}
+            </div>
+          </div>
+        </div>
+
+        {/* Main 2-Column Workspace */}
+        <div className="main-grid">
+          {/* LEFT COLUMN: Expenses + Analytics */}
+          <div>
+            {/* Add Expense Card */}
+            <div className="card">
+              <div className="card-title">
+                Add Shared Flat Expense (Auto Equal Split)
+              </div>
+              <form onSubmit={handleAddExpense} className="inline-form">
+                <input
+                  className="input-field"
+                  placeholder="Title (e.g., Milk, Wi-Fi, Rent)"
+                  value={expForm.title}
+                  onChange={(e) =>
+                    setExpForm({ ...expForm, title: e.target.value })
+                  }
+                  required
+                />
+                <input
+                  className="input-field"
+                  type="number"
+                  placeholder="Amount (₹)"
+                  value={expForm.amount}
+                  onChange={(e) =>
+                    setExpForm({ ...expForm, amount: e.target.value })
+                  }
+                  required
+                />
+                <select
+                  className="select-field"
+                  value={expForm.category}
+                  onChange={(e) =>
+                    setExpForm({ ...expForm, category: e.target.value })
+                  }
+                >
+                  <option value="Groceries">Groceries</option>
+                  <option value="Rent">Rent</option>
+                  <option value="Utilities">Utilities</option>
+                  <option value="Cook/Maid">Cook/Maid</option>
+                  <option value="Other">Other</option>
+                </select>
+                <button type="submit" className="btn-primary">
+                  + Add
+                </button>
+              </form>
+
+              {/* Expense Feed */}
+              <div style={{ maxHeight: "320px", overflowY: "auto" }}>
+                {dashboard.expenses.map((exp) => (
+                  <div key={exp._id} className="list-item">
+                    <div>
+                      <strong>{exp.title}</strong>
+                      <span className="tag">{exp.category}</span>
+                      <div
+                        style={{
+                          fontSize: "12px",
+                          color: "#64748b",
+                          marginTop: "3px",
+                        }}
+                      >
+                        Paid by <strong>{exp.paidBy?.name}</strong> •{" "}
+                        {new Date(exp.date).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "12px",
+                      }}
+                    >
+                      <strong>₹{exp.amount}</strong>
+                      <Trash2
+                        size={16}
+                        color="#ef4444"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => handleDeleteExpense(exp._id)}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Category Pie Chart */}
+            {dashboard.categoryStats.length > 0 && (
+              <div className="card">
+                <div className="card-title">Monthly Spending Breakdown</div>
+                <div style={{ width: "100%", height: 220 }}>
+                  <ResponsiveContainer>
+                    <PieChart>
+                      <Pie
+                        data={dashboard.categoryStats}
+                        dataKey="totalSpent"
+                        nameKey="_id"
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={80}
+                        label={(entry) => `${entry._id}: ₹${entry.totalSpent}`}
+                      >
+                        {dashboard.categoryStats.map((_, index) => (
+                          <Cell
+                            key={index}
+                            fill={COLORS[index % COLORS.length]}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: Simplified Debts + Cook Tracker + Live Grocery */}
+          <div>
+            {/* Graph Debt Simplification Card */}
+            <div className="card">
+              <div className="card-title">
+                <span>Simplified Settlements (Min Cash-Flow)</span>
+              </div>
+              {dashboard.settlements.length === 0 ? (
+                <p
+                  style={{
+                    color: "#10b981",
+                    fontWeight: 600,
+                    fontSize: "14px",
+                  }}
+                >
+                  All balances are settled! Zero pending dues.
+                </p>
+              ) : (
+                dashboard.settlements.map((s, idx) => (
+                  <div key={idx} className="list-item">
+                    <div style={{ fontSize: "14px" }}>
+                      <strong>{s.from.name}</strong> pays{" "}
+                      <strong>{s.to.name}</strong>
+                      <div
+                        style={{
+                          fontSize: "16px",
+                          fontWeight: 700,
+                          color: "#2563eb",
+                        }}
+                      >
+                        ₹{s.amount}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      {s.upiDeepLink && (
+                        <a href={s.upiDeepLink} className="btn-upi">
+                          Pay UPI
+                        </a>
+                      )}
+                      <button
+                        onClick={() => handleSettle(s.to.id, s.amount)}
+                        className="btn-success"
+                      >
+                        Mark Paid
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Cook Attendance & Salary Auto-Calculator */}
+            <div className="card">
+              <div className="card-title">
+                Cook Attendance & Salary Calculator
+              </div>
+              <div
+                style={{
+                  fontSize: "13px",
+                  color: "#475569",
+                  marginBottom: "10px",
+                }}
+              >
+                Base Fee:{" "}
+                <strong>₹{trackerData.cookSummary.monthlyBaseFee}</strong> |
+                Absent: <strong>{trackerData.cookSummary.absentDays}d</strong> |
+                Present: <strong>{trackerData.cookSummary.presentDays}d</strong>
+              </div>
+              <input
+                type="date"
+                className="input-field"
+                style={{ width: "100%" }}
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+              />
+              <div className="status-pills">
+                <button
+                  onClick={() => handleMarkCook("Present")}
+                  className="pill-btn present"
+                >
+                  Present
+                </button>
+                <button
+                  onClick={() => handleMarkCook("Half-Day")}
+                  className="pill-btn half"
+                >
+                  Half-Day
+                </button>
+                <button
+                  onClick={() => handleMarkCook("Absent")}
+                  className="pill-btn absent"
+                >
+                  Absent
+                </button>
+              </div>
+            </div>
+
+            {/* Real-Time Socket.io Grocery Board */}
+            <div className="card">
+              <div className="card-title">Live Shared Grocery Checklist</div>
+              <form onSubmit={handleAddGrocery} className="inline-form">
+                <input
+                  className="input-field"
+                  placeholder="Item (e.g., Amul Milk)"
+                  value={groceryInput.item}
+                  onChange={(e) =>
+                    setGroceryInput({ ...groceryInput, item: e.target.value })
+                  }
+                  required
+                />
+                <input
+                  className="input-field"
+                  style={{ maxWidth: "100px" }}
+                  placeholder="Qty (2L)"
+                  value={groceryInput.quantity}
+                  onChange={(e) =>
+                    setGroceryInput({
+                      ...groceryInput,
+                      quantity: e.target.value,
+                    })
+                  }
+                />
+                <button type="submit" className="btn-primary">
+                  Add
+                </button>
+              </form>
+
+              {trackerData.tracker.groceryItems.map((g) => (
+                <div key={g._id} className="list-item">
+                  <div
+                    onClick={() => handleToggleGrocery(g._id)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {g.isBought ? (
+                      <CheckCircle2 size={18} color="#10b981" />
+                    ) : (
+                      <Circle size={18} color="#94a3b8" />
+                    )}
+                    <span className={g.isBought ? "grocery-done" : ""}>
+                      <strong>{g.item}</strong> ({g.quantity}) —{" "}
+                      <small style={{ color: "#64748b" }}>by {g.addedBy}</small>
+                    </span>
+                  </div>
+                  <Trash2
+                    size={15}
+                    color="#ef4444"
+                    style={{ cursor: "pointer" }}
+                    onClick={() => handleDeleteGrocery(g._id)}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
