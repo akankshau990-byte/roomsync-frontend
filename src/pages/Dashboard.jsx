@@ -10,7 +10,10 @@ import {
   Copy,
   Share2,
   Bell,
+  FileDown,
 } from "lucide-react";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import API from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 
@@ -76,7 +79,6 @@ export default function Dashboard() {
   useEffect(() => {
     fetchAllData();
 
-    // Ask browser notification permission once
     if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission();
     }
@@ -220,6 +222,110 @@ export default function Dashboard() {
 
     const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
     window.open(whatsappUrl, "_blank");
+  };
+
+  const handleDownloadPDF = () => {
+    const doc = new jsPDF();
+    const flatTitle = flat?.flatName || "RoomSync Flat";
+    const reportDate = new Date().toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    });
+
+    // Header Banner
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 32, "F");
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.text("RoomSync — Monthly Expense Statement", 14, 15);
+    doc.setFontSize(10);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `Flat: ${flatTitle}  |  Generated: ${reportDate}  |  Members: ${flat?.members?.map((m) => m.name).join(", ") || "-"}`,
+      14,
+      24,
+    );
+
+    // Summary KPIs
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(12);
+    doc.text("1. Financial & Cook Summary", 14, 42);
+
+    autoTable(doc, {
+      startY: 46,
+      head: [["Metric", "Details"]],
+      body: [
+        [
+          "Total Monthly Spend",
+          `Rs. ${(dashboard.totalMonthlySpend || 0).toLocaleString("en-IN")}`,
+        ],
+        [
+          "Pending Settlements",
+          `${dashboard.settlements.length} Direct Transaction(s)`,
+        ],
+        [
+          "Cook Net Payable",
+          `Rs. ${trackerData.cookSummary.netCookPayable || 0} (Present: ${trackerData.cookSummary.presentDays || 0}d, Absent: ${trackerData.cookSummary.absentDays || 0}d)`,
+        ],
+        [
+          "Per Person Cook Share",
+          `Rs. ${trackerData.cookSummary.perMemberCookShare || 0}`,
+        ],
+      ],
+      theme: "grid",
+      headStyles: { fillColor: [37, 99, 235] },
+    });
+
+    // Simplified Settlements Table
+    let nextY = doc.lastAutoTable.finalY + 10;
+    doc.text("2. Simplified Settlements (Min Cash-Flow)", 14, nextY);
+
+    const settlementRows =
+      dashboard.settlements.length > 0
+        ? dashboard.settlements.map((s, idx) => [
+            idx + 1,
+            s.from?.name || s.fromName || "Roommate",
+            s.to?.name || s.toName || "Roommate",
+            s.to?.upiId || s.toUpiId || "Not Set",
+            `Rs. ${s.amount}`,
+          ])
+        : [["-", "All balances settled!", "-", "-", "Rs. 0"]];
+
+    autoTable(doc, {
+      startY: nextY + 4,
+      head: [["#", "Payer", "Receiver", "Receiver UPI", "Amount"]],
+      body: settlementRows,
+      theme: "striped",
+      headStyles: { fillColor: [16, 185, 129] },
+    });
+
+    // Expense Ledger Table
+    nextY = doc.lastAutoTable.finalY + 10;
+    doc.text("3. Itemized Flat Expenses", 14, nextY);
+
+    const expenseRows =
+      dashboard.expenses.length > 0
+        ? dashboard.expenses.map((exp, idx) => [
+            idx + 1,
+            new Date(exp.date).toLocaleDateString("en-IN"),
+            exp.title,
+            exp.category,
+            exp.paidBy?.name || "Member",
+            `Rs. ${exp.amount}`,
+          ])
+        : [["-", "-", "No expenses recorded", "-", "-", "Rs. 0"]];
+
+    autoTable(doc, {
+      startY: nextY + 4,
+      head: [["#", "Date", "Title", "Category", "Paid By", "Amount"]],
+      body: expenseRows,
+      theme: "grid",
+      headStyles: { fillColor: [15, 23, 42] },
+    });
+
+    const cleanFileName = `${flatTitle.replace(/\s+/g, "_")}_Statement.pdf`;
+    doc.save(cleanFileName);
   };
 
   const myMember = flat?.members?.find(
@@ -447,28 +553,49 @@ export default function Dashboard() {
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  flexWrap: "wrap",
                   gap: "8px",
                 }}
               >
                 <span>Simplified Settlements (Min Cash-Flow)</span>
-                <button
-                  onClick={handleWhatsAppShare}
-                  style={{
-                    backgroundColor: "#16a34a",
-                    color: "#ffffff",
-                    border: "none",
-                    borderRadius: "6px",
-                    padding: "6px 10px",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    cursor: "pointer",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                  }}
-                >
-                  <Share2 size={13} /> Share WhatsApp
-                </button>
+                <div style={{ display: "flex", gap: "6px" }}>
+                  <button
+                    onClick={handleDownloadPDF}
+                    style={{
+                      backgroundColor: "#2563eb",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: "6px",
+                      padding: "6px 10px",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <FileDown size={13} /> Export PDF
+                  </button>
+                  <button
+                    onClick={handleWhatsAppShare}
+                    style={{
+                      backgroundColor: "#16a34a",
+                      color: "#ffffff",
+                      border: "none",
+                      borderRadius: "6px",
+                      padding: "6px 10px",
+                      fontSize: "12px",
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                    }}
+                  >
+                    <Share2 size={13} /> WhatsApp
+                  </button>
+                </div>
               </div>
               {dashboard.settlements.length === 0 ? (
                 <p
