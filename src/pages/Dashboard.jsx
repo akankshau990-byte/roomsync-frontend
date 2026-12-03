@@ -115,9 +115,19 @@ export default function Dashboard() {
     return () => socket.disconnect();
   }, [user?.flatId]);
 
-  // Budget Calculations (Exclude Settlement entries so actual spend is accurate)
-  const actualMonthlySpend = dashboard.expenses
-    .filter((exp) => exp.category !== "Settlement")
+  // Budget & Daily Guardrail Calculations
+  const nonSettlementExpenses = dashboard.expenses.filter(
+    (exp) => exp.category !== "Settlement",
+  );
+
+  const actualMonthlySpend = nonSettlementExpenses.reduce(
+    (sum, exp) => sum + (Number(exp.amount) || 0),
+    0,
+  );
+
+  const todayDateStr = new Date().toDateString();
+  const todaySpend = nonSettlementExpenses
+    .filter((exp) => new Date(exp.date).toDateString() === todayDateStr)
     .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
 
   const remainingBudget = monthlyBudget - actualMonthlySpend;
@@ -133,8 +143,12 @@ export default function Dashboard() {
     0,
   ).getDate();
   const remainingDays = Math.max(totalDaysInMonth - today.getDate() + 1, 1);
+
+  // Budget available at the start of today so adding today's expense doesn't shrink today's target mid-day
+  const budgetAtStartOfDay = remainingBudget + todaySpend;
   const safeDailyLimit =
-    remainingBudget > 0 ? Math.floor(remainingBudget / remainingDays) : 0;
+    budgetAtStartOfDay > 0 ? Math.floor(budgetAtStartOfDay / remainingDays) : 0;
+  const todayRemaining = safeDailyLimit - todaySpend;
 
   const handleEditBudget = () => {
     const input = window.prompt(
@@ -149,10 +163,27 @@ export default function Dashboard() {
     }
   };
 
-  // Handlers
+  // Handlers with Soft-Lock Daily Limit Check
   const handleAddExpense = async (e) => {
     e.preventDefault();
     if (!expForm.title || !expForm.amount) return;
+
+    const newAmount = Number(expForm.amount);
+    const projectedTodaySpend = todaySpend + newAmount;
+    const projectedMonthlySpend = actualMonthlySpend + newAmount;
+
+    if (projectedMonthlySpend > monthlyBudget) {
+      const proceed = window.confirm(
+        `🚨 Monthly Budget Alert!\nIs expense (₹${newAmount}) ke baad aapka total kharcha ₹${projectedMonthlySpend.toLocaleString()} ho jayega, jo ₹${monthlyBudget.toLocaleString()} budget se zyada hai (next month ke paise use honge).\n\nKya aap phir bhi add karna chahti hain?`,
+      );
+      if (!proceed) return;
+    } else if (safeDailyLimit > 0 && projectedTodaySpend > safeDailyLimit) {
+      const proceed = window.confirm(
+        `⚠️ Daily Spend Limit Warning!\nAaj ka kharcha ₹${projectedTodaySpend.toLocaleString()} ho jayega, jo aaj ki Safe Daily Limit (₹${safeDailyLimit}/day) se ₹${projectedTodaySpend - safeDailyLimit} zyada hai.\n\nKya aap sach mein yeh expense add karna chahti hain?`,
+      );
+      if (!proceed) return;
+    }
+
     await API.post("/expenses", expForm);
     setExpForm({ title: "", amount: "", category: "Groceries" });
     fetchAllData();
@@ -219,7 +250,7 @@ export default function Dashboard() {
 
     let message = `🏠 *RoomSync Expense Summary — ${flatTitle}*\n`;
     message += `💰 *Actual Spend:* ₹${actualMonthlySpend.toLocaleString()} / ₹${monthlyBudget.toLocaleString()}\n`;
-    message += `🛡️ *Remaining Budget:* ₹${remainingBudget.toLocaleString()} (Safe Limit: ₹${safeDailyLimit}/day)\n\n`;
+    message += `🛡️ *Today's Spend:* ₹${todaySpend.toLocaleString()} / ₹${safeDailyLimit.toLocaleString()} daily limit\n\n`;
 
     if (settlementsList.length === 0) {
       message += `✅ *All balances are settled! Zero pending dues.*`;
@@ -469,12 +500,14 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="kpi-card purple">
-            <div className="kpi-label">Safe Daily Spend Limit</div>
-            <div className="kpi-value">₹{safeDailyLimit}/day</div>
+            <div className="kpi-label">Today&apos;s Spend / Limit</div>
+            <div className="kpi-value">
+              ₹{todaySpend} / ₹{safeDailyLimit}
+            </div>
           </div>
         </div>
 
-        {/* Smart Monthly Budget & Safe-to-Spend Guardrail */}
+        {/* Smart Monthly Budget & Daily Self-Control Guardrail */}
         <div
           className="card"
           style={{
@@ -498,14 +531,22 @@ export default function Dashboard() {
                 {actualMonthlySpend.toLocaleString()} / ₹
                 {monthlyBudget.toLocaleString()} ({budgetPercent}%)
               </strong>
-              <div style={{ fontSize: "13px", color: "#475569", marginTop: 2 }}>
+              <div style={{ fontSize: "13px", color: "#475569", marginTop: 3 }}>
                 {remainingBudget >= 0 ? (
                   <>
                     Remaining:{" "}
                     <strong>₹{remainingBudget.toLocaleString()}</strong> for{" "}
-                    <strong>{remainingDays} days</strong> left this month (Max{" "}
-                    <strong>₹{safeDailyLimit}/day</strong> to avoid using next
-                    month&apos;s money)
+                    <strong>{remainingDays} days</strong> •{" "}
+                    <span
+                      style={{
+                        color: todayRemaining >= 0 ? "#059669" : "#dc2626",
+                        fontWeight: 600,
+                      }}
+                    >
+                      {todayRemaining >= 0
+                        ? `Aaj ₹${todayRemaining} aur kharch kar sakti hain (Daily Limit: ₹${safeDailyLimit})`
+                        : `Aaj ki daily limit ₹${Math.abs(todayRemaining)} cross ho gayi hai!`}
+                    </span>
                   </>
                 ) : (
                   <span style={{ color: "#dc2626", fontWeight: 600 }}>
@@ -557,7 +598,7 @@ export default function Dashboard() {
             />
           </div>
 
-          {budgetPercent >= 80 && (
+          {(budgetPercent >= 80 || todayRemaining < 0) && (
             <div
               style={{
                 marginTop: "10px",
@@ -573,9 +614,9 @@ export default function Dashboard() {
               }}
             >
               <ShieldAlert size={15} />
-              Alert: {budgetPercent}% of your ₹{monthlyBudget.toLocaleString()}{" "}
-              monthly budget is already used! Keep daily spend under ₹
-              {safeDailyLimit}/day.
+              {todayRemaining < 0
+                ? `Self-Control Alert: Aaj aap ₹${todaySpend} kharch kar chuki hain (Limit: ₹${safeDailyLimit}). Baaki din non-essential kharcha rokein!`
+                : `Alert: ${budgetPercent}% of your ₹${monthlyBudget.toLocaleString()} monthly budget is used! Keep daily spend under ₹${safeDailyLimit}/day.`}
             </div>
           )}
         </div>
