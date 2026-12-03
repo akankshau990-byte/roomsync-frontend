@@ -126,6 +126,20 @@ export default function Dashboard() {
     }
   };
 
+  const handleUpdateUpi = async () => {
+    const currentMember = flat?.members?.find(
+      (m) => m._id?.toString() === user?._id?.toString(),
+    );
+    const currentUpi = currentMember?.upiId || user?.upiId || "";
+    const newUpi = window.prompt(
+      "Apni UPI ID enter karein (e.g. akanksha@okicici):",
+      currentUpi,
+    );
+    if (newUpi === null) return;
+    await API.put("/auth/upi", { upiId: newUpi });
+    fetchAllData();
+  };
+
   const handleWhatsAppShare = () => {
     const flatTitle = flat?.flatName || "Our Flat";
     const totalSpend = dashboard.totalMonthlySpend || 0;
@@ -158,6 +172,10 @@ export default function Dashboard() {
     window.open(whatsappUrl, "_blank");
   };
 
+  const myMember = flat?.members?.find(
+    (m) => m._id?.toString() === user?._id?.toString(),
+  );
+
   return (
     <div>
       {/* Top Navbar */}
@@ -185,6 +203,14 @@ export default function Dashboard() {
 
         <div className="nav-actions">
           <span style={{ fontSize: "14px" }}>Hi, {user?.name}</span>
+          <button
+            onClick={handleUpdateUpi}
+            className="nav-badge"
+            style={{ cursor: "pointer" }}
+            title="Update your UPI ID"
+          >
+            {myMember?.upiId ? `UPI: ${myMember.upiId}` : "+ Set UPI"}
+          </button>
           <button onClick={logout} className="btn-logout">
             <LogOut size={15} /> Logout
           </button>
