@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
-import { Home, LogOut, Trash2, CheckCircle2, Circle, Copy } from "lucide-react";
+import {
+  Home,
+  LogOut,
+  Trash2,
+  CheckCircle2,
+  Circle,
+  Copy,
+  Share2,
+} from "lucide-react";
 import API from "../api/axios";
 import { useAuth } from "../context/AuthContext";
 
@@ -116,6 +124,38 @@ export default function Dashboard() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
+  };
+
+  const handleWhatsAppShare = () => {
+    const flatTitle = flat?.flatName || "Our Flat";
+    const totalSpend = dashboard.totalMonthlySpend || 0;
+    const settlementsList = dashboard.settlements || [];
+
+    let message = `🏠 *RoomSync Expense Summary — ${flatTitle}*\n`;
+    message += `💰 *Total Monthly Spend:* ₹${totalSpend.toLocaleString()}\n\n`;
+
+    if (settlementsList.length === 0) {
+      message += `✅ *All balances are settled! Zero pending dues.*`;
+    } else {
+      message += `📌 *Pending Settlements (Min Cash-Flow):*\n`;
+      settlementsList.forEach((s, idx) => {
+        const fromName = s.from?.name || s.fromName || "Roommate";
+        const toName = s.to?.name || s.toName || "Roommate";
+        const upi = s.to?.upiId || s.toUpiId;
+        message += `${idx + 1}. *${fromName}* pays *${toName}*: ₹${s.amount}`;
+        if (upi) message += ` (UPI: ${upi})`;
+        message += `\n`;
+      });
+    }
+
+    if (trackerData.cookSummary.netCookPayable > 0) {
+      message += `\n👩‍🍳 *Cook Payable:* ₹${trackerData.cookSummary.netCookPayable} (₹${trackerData.cookSummary.perMemberCookShare}/person)`;
+    }
+
+    message += `\n\n🔗 Track live on RoomSync: https://roomsync-frontend-kappa.vercel.app`;
+
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, "_blank");
   };
 
   return (
@@ -300,8 +340,34 @@ export default function Dashboard() {
           <div>
             {/* Graph Debt Simplification Card */}
             <div className="card">
-              <div className="card-title">
+              <div
+                className="card-title"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                }}
+              >
                 <span>Simplified Settlements (Min Cash-Flow)</span>
+                <button
+                  onClick={handleWhatsAppShare}
+                  style={{
+                    backgroundColor: "#16a34a",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: "6px",
+                    padding: "6px 10px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                  }}
+                >
+                  <Share2 size={13} /> Share WhatsApp
+                </button>
               </div>
               {dashboard.settlements.length === 0 ? (
                 <p
@@ -317,8 +383,8 @@ export default function Dashboard() {
                 dashboard.settlements.map((s, idx) => (
                   <div key={idx} className="list-item">
                     <div style={{ fontSize: "14px" }}>
-                      <strong>{s.from.name}</strong> pays{" "}
-                      <strong>{s.to.name}</strong>
+                      <strong>{s.from?.name || s.fromName}</strong> pays{" "}
+                      <strong>{s.to?.name || s.toName}</strong>
                       <div
                         style={{
                           fontSize: "16px",
@@ -336,7 +402,12 @@ export default function Dashboard() {
                         </a>
                       )}
                       <button
-                        onClick={() => handleSettle(s.to.id, s.amount)}
+                        onClick={() =>
+                          handleSettle(
+                            s.to?._id || s.to?.id || s.toId,
+                            s.amount,
+                          )
+                        }
                         className="btn-success"
                       >
                         Mark Paid
@@ -360,9 +431,10 @@ export default function Dashboard() {
                 }}
               >
                 Base Fee:{" "}
-                <strong>₹{trackerData.cookSummary.monthlyBaseFee}</strong> |
-                Absent: <strong>{trackerData.cookSummary.absentDays}d</strong> |
-                Present: <strong>{trackerData.cookSummary.presentDays}d</strong>
+                <strong>₹{trackerData.cookSummary.monthlyBaseFee || 0}</strong>{" "}
+                | Absent: <strong>{trackerData.cookSummary.absentDays}d</strong>{" "}
+                | Present:{" "}
+                <strong>{trackerData.cookSummary.presentDays}d</strong>
               </div>
               <input
                 type="date"
