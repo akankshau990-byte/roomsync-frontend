@@ -9,6 +9,7 @@ import {
   Circle,
   Copy,
   Share2,
+  Bell,
 } from "lucide-react";
 import API from "../api/axios";
 import { useAuth } from "../context/AuthContext";
@@ -35,7 +36,7 @@ export default function Dashboard() {
     },
   });
 
-  // Forms
+  // Forms & Notifications
   const [expForm, setExpForm] = useState({
     title: "",
     amount: "",
@@ -46,6 +47,16 @@ export default function Dashboard() {
     () => new Date().toISOString().split("T")[0],
   );
   const [copied, setCopied] = useState(false);
+  const [liveAlert, setLiveAlert] = useState("");
+
+  const triggerNotification = (title, body) => {
+    setLiveAlert(`${title}: ${body}`);
+    setTimeout(() => setLiveAlert(""), 5000);
+
+    if ("Notification" in window && Notification.permission === "granted") {
+      new Notification(title, { body });
+    }
+  };
 
   const fetchAllData = async () => {
     try {
@@ -65,13 +76,31 @@ export default function Dashboard() {
   useEffect(() => {
     fetchAllData();
 
+    // Ask browser notification permission once
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+
     const socket = io(SOCKET_URL);
     if (user?.flatId) {
       socket.emit("joinFlatRoom", user.flatId);
     }
 
-    socket.on("expenseUpdated", fetchAllData);
-    socket.on("trackerUpdated", fetchAllData);
+    socket.on("expenseUpdated", () => {
+      fetchAllData();
+      triggerNotification(
+        "RoomSync Expense Update",
+        "Flat expenses or settlements were just updated!",
+      );
+    });
+
+    socket.on("trackerUpdated", () => {
+      fetchAllData();
+      triggerNotification(
+        "RoomSync Grocery / Cook Update",
+        "Shared grocery checklist or cook attendance was updated!",
+      );
+    });
 
     return () => socket.disconnect();
   }, [user?.flatId]);
@@ -172,12 +201,58 @@ export default function Dashboard() {
     window.open(whatsappUrl, "_blank");
   };
 
+  const handleShareGroceryWhatsApp = () => {
+    const flatTitle = flat?.flatName || "Our Flat";
+    const items = trackerData.tracker.groceryItems || [];
+    const pendingItems = items.filter((g) => !g.isBought);
+
+    let message = `🛒 *RoomSync Grocery List — ${flatTitle}*\n\n`;
+
+    if (pendingItems.length === 0) {
+      message += `✅ All grocery items are bought! Nothing pending.`;
+    } else {
+      pendingItems.forEach((g, idx) => {
+        message += `${idx + 1}. *${g.item}*${g.quantity ? ` (${g.quantity})` : ""} — _added by ${g.addedBy}_\n`;
+      });
+    }
+
+    message += `\n🔗 Update live list: https://roomsync-frontend-kappa.vercel.app`;
+
+    const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(whatsappUrl, "_blank");
+  };
+
   const myMember = flat?.members?.find(
     (m) => m._id?.toString() === user?._id?.toString(),
   );
 
   return (
     <div>
+      {/* Live Real-Time Toast Banner */}
+      {liveAlert && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: "20px",
+            right: "20px",
+            backgroundColor: "#0f172a",
+            color: "#ffffff",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            boxShadow: "0 10px 25px rgba(0,0,0,0.2)",
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            zIndex: 1000,
+            fontSize: "13px",
+            borderLeft: "4px solid #38bdf8",
+          }}
+        >
+          <Bell size={16} color="#38bdf8" />
+          <span>{liveAlert}</span>
+        </div>
+      )}
+
       {/* Top Navbar */}
       <nav className="navbar">
         <div className="nav-brand">
@@ -493,7 +568,35 @@ export default function Dashboard() {
 
             {/* Real-Time Socket.io Grocery Board */}
             <div className="card">
-              <div className="card-title">Live Shared Grocery Checklist</div>
+              <div
+                className="card-title"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: "8px",
+                }}
+              >
+                <span>Live Shared Grocery Checklist</span>
+                <button
+                  onClick={handleShareGroceryWhatsApp}
+                  style={{
+                    backgroundColor: "#16a34a",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: "6px",
+                    padding: "6px 10px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                  }}
+                >
+                  <Share2 size={13} /> Send List
+                </button>
+              </div>
               <form onSubmit={handleAddGrocery} className="inline-form">
                 <input
                   className="input-field"
