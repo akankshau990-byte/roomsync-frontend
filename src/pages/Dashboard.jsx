@@ -11,6 +11,8 @@ import {
   Share2,
   Bell,
   FileDown,
+  ShieldAlert,
+  Pencil,
 } from "lucide-react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -37,6 +39,12 @@ export default function Dashboard() {
       absentDays: 0,
       presentDays: 0,
     },
+  });
+
+  // Monthly Budget Guardrail (Default ₹17,000)
+  const [monthlyBudget, setMonthlyBudget] = useState(() => {
+    const saved = localStorage.getItem("roomsync_monthly_budget");
+    return saved ? Number(saved) : 17000;
   });
 
   // Forms & Notifications
@@ -107,6 +115,40 @@ export default function Dashboard() {
     return () => socket.disconnect();
   }, [user?.flatId]);
 
+  // Budget Calculations (Exclude Settlement entries so actual spend is accurate)
+  const actualMonthlySpend = dashboard.expenses
+    .filter((exp) => exp.category !== "Settlement")
+    .reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0);
+
+  const remainingBudget = monthlyBudget - actualMonthlySpend;
+  const budgetPercent =
+    monthlyBudget > 0
+      ? Math.min(Math.round((actualMonthlySpend / monthlyBudget) * 100), 100)
+      : 0;
+
+  const today = new Date();
+  const totalDaysInMonth = new Date(
+    today.getFullYear(),
+    today.getMonth() + 1,
+    0,
+  ).getDate();
+  const remainingDays = Math.max(totalDaysInMonth - today.getDate() + 1, 1);
+  const safeDailyLimit =
+    remainingBudget > 0 ? Math.floor(remainingBudget / remainingDays) : 0;
+
+  const handleEditBudget = () => {
+    const input = window.prompt(
+      "Apna Monthly Budget Target enter karein (₹):",
+      monthlyBudget,
+    );
+    if (input === null) return;
+    const parsed = Number(input);
+    if (!isNaN(parsed) && parsed > 0) {
+      setMonthlyBudget(parsed);
+      localStorage.setItem("roomsync_monthly_budget", String(parsed));
+    }
+  };
+
   // Handlers
   const handleAddExpense = async (e) => {
     e.preventDefault();
@@ -173,11 +215,11 @@ export default function Dashboard() {
 
   const handleWhatsAppShare = () => {
     const flatTitle = flat?.flatName || "Our Flat";
-    const totalSpend = dashboard.totalMonthlySpend || 0;
     const settlementsList = dashboard.settlements || [];
 
     let message = `🏠 *RoomSync Expense Summary — ${flatTitle}*\n`;
-    message += `💰 *Total Monthly Spend:* ₹${totalSpend.toLocaleString()}\n\n`;
+    message += `💰 *Actual Spend:* ₹${actualMonthlySpend.toLocaleString()} / ₹${monthlyBudget.toLocaleString()}\n`;
+    message += `🛡️ *Remaining Budget:* ₹${remainingBudget.toLocaleString()} (Safe Limit: ₹${safeDailyLimit}/day)\n\n`;
 
     if (settlementsList.length === 0) {
       message += `✅ *All balances are settled! Zero pending dues.*`;
@@ -250,15 +292,19 @@ export default function Dashboard() {
     // Summary KPIs
     doc.setTextColor(15, 23, 42);
     doc.setFontSize(12);
-    doc.text("1. Financial & Cook Summary", 14, 42);
+    doc.text("1. Financial, Budget & Cook Summary", 14, 42);
 
     autoTable(doc, {
       startY: 46,
       head: [["Metric", "Details"]],
       body: [
         [
-          "Total Monthly Spend",
-          `Rs. ${(dashboard.totalMonthlySpend || 0).toLocaleString("en-IN")}`,
+          "Monthly Budget vs Actual Spend",
+          `Rs. ${actualMonthlySpend.toLocaleString("en-IN")} spent out of Rs. ${monthlyBudget.toLocaleString("en-IN")} (${budgetPercent}%)`,
+        ],
+        [
+          "Remaining Budget & Safe Daily Limit",
+          `Rs. ${remainingBudget.toLocaleString("en-IN")} left (Safe limit: Rs. ${safeDailyLimit}/day for ${remainingDays} days)`,
         ],
         [
           "Pending Settlements",
@@ -267,10 +313,6 @@ export default function Dashboard() {
         [
           "Cook Net Payable",
           `Rs. ${trackerData.cookSummary.netCookPayable || 0} (Present: ${trackerData.cookSummary.presentDays || 0}d, Absent: ${trackerData.cookSummary.absentDays || 0}d)`,
-        ],
-        [
-          "Per Person Cook Share",
-          `Rs. ${trackerData.cookSummary.perMemberCookShare || 0}`,
         ],
       ],
       theme: "grid",
@@ -331,6 +373,13 @@ export default function Dashboard() {
   const myMember = flat?.members?.find(
     (m) => m._id?.toString() === user?._id?.toString(),
   );
+
+  const barColor =
+    budgetPercent >= 90
+      ? "#ef4444"
+      : budgetPercent >= 75
+        ? "#f59e0b"
+        : "#10b981";
 
   return (
     <div>
@@ -402,9 +451,9 @@ export default function Dashboard() {
         {/* KPI Strip */}
         <div className="kpi-grid">
           <div className="kpi-card">
-            <div className="kpi-label">Total Monthly Spend</div>
+            <div className="kpi-label">Actual Monthly Spend</div>
             <div className="kpi-value">
-              ₹{dashboard.totalMonthlySpend.toLocaleString()}
+              ₹{actualMonthlySpend.toLocaleString()}
             </div>
           </div>
           <div className="kpi-card green">
@@ -420,11 +469,115 @@ export default function Dashboard() {
             </div>
           </div>
           <div className="kpi-card purple">
-            <div className="kpi-label">Per Person Cook Share</div>
-            <div className="kpi-value">
-              ₹{trackerData.cookSummary.perMemberCookShare}
-            </div>
+            <div className="kpi-label">Safe Daily Spend Limit</div>
+            <div className="kpi-value">₹{safeDailyLimit}/day</div>
           </div>
+        </div>
+
+        {/* Smart Monthly Budget & Safe-to-Spend Guardrail */}
+        <div
+          className="card"
+          style={{
+            marginBottom: "20px",
+            borderLeft: `5px solid ${barColor}`,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: "10px",
+              marginBottom: "10px",
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: "15px", color: "#0f172a" }}>
+                🛡️ Monthly Budget Guardrail: ₹
+                {actualMonthlySpend.toLocaleString()} / ₹
+                {monthlyBudget.toLocaleString()} ({budgetPercent}%)
+              </strong>
+              <div style={{ fontSize: "13px", color: "#475569", marginTop: 2 }}>
+                {remainingBudget >= 0 ? (
+                  <>
+                    Remaining:{" "}
+                    <strong>₹{remainingBudget.toLocaleString()}</strong> for{" "}
+                    <strong>{remainingDays} days</strong> left this month (Max{" "}
+                    <strong>₹{safeDailyLimit}/day</strong> to avoid using next
+                    month&apos;s money)
+                  </>
+                ) : (
+                  <span style={{ color: "#dc2626", fontWeight: 600 }}>
+                    Over-budget by ₹{Math.abs(remainingBudget).toLocaleString()}
+                    ! Next month&apos;s funds are being used.
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <button
+              onClick={handleEditBudget}
+              style={{
+                backgroundColor: "#f1f5f9",
+                color: "#0f172a",
+                border: "1px solid #cbd5e1",
+                borderRadius: "6px",
+                padding: "6px 10px",
+                fontSize: "12px",
+                fontWeight: 600,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+              }}
+            >
+              <Pencil size={12} /> Set Budget (₹{monthlyBudget.toLocaleString()}
+              )
+            </button>
+          </div>
+
+          {/* Progress Bar */}
+          <div
+            style={{
+              width: "100%",
+              height: "10px",
+              backgroundColor: "#e2e8f0",
+              borderRadius: "999px",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                width: `${budgetPercent}%`,
+                height: "100%",
+                backgroundColor: barColor,
+                transition: "width 0.3s ease",
+              }}
+            />
+          </div>
+
+          {budgetPercent >= 80 && (
+            <div
+              style={{
+                marginTop: "10px",
+                padding: "8px 12px",
+                backgroundColor: "#fef2f2",
+                color: "#b91c1c",
+                borderRadius: "6px",
+                fontSize: "12px",
+                fontWeight: 600,
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+              }}
+            >
+              <ShieldAlert size={15} />
+              Alert: {budgetPercent}% of your ₹{monthlyBudget.toLocaleString()}{" "}
+              monthly budget is already used! Keep daily spend under ₹
+              {safeDailyLimit}/day.
+            </div>
+          )}
         </div>
 
         {/* Main 2-Column Workspace */}
